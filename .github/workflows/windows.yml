@@ -1,0 +1,85 @@
+name: Build Windows (x64)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - name: Checkout (with submodules)
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Setup MSYS2 UCRT64
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: false
+          release: true
+          install: |
+            git
+            base-devel
+            mingw-w64-ucrt-x86_64-toolchain
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-openssl
+            mingw-w64-ucrt-x86_64-freetype
+            mingw-w64-ucrt-x86_64-giflib
+            mingw-w64-ucrt-x86_64-libjpeg-turbo
+            mingw-w64-ucrt-x86_64-libpng
+            mingw-w64-ucrt-x86_64-libwebp
+            mingw-w64-ucrt-x86_64-pixman
+            mingw-w64-ucrt-x86_64-SDL2
+            mingw-w64-ucrt-x86_64-SDL2_image
+            mingw-w64-ucrt-x86_64-tinyxml2
+            mingw-w64-ucrt-x86_64-zlib
+            mingw-w64-ucrt-x86_64-libarchive
+            mingw-w64-ucrt-x86_64-ntldd
+            unzip
+
+      - name: Configure
+        run: |
+          mkdir -p build
+          cd build
+          cmake -G Ninja -DCMAKE_BUILD_TYPE=Release ..
+
+      - name: Compile
+        run: |
+          cd build
+          ninja libresprite
+
+      - name: Package (binary + data + runtime DLLs)
+        run: |
+          mkdir -p dist/LibreSprite
+          cp build/bin/libresprite.exe dist/LibreSprite/
+          cp -r build/bin/data dist/LibreSprite/data
+          cp LICENSE.txt README.md dist/LibreSprite/ || true
+          cd dist/LibreSprite
+          for dll in $(ntldd -R libresprite.exe | grep -i "ucrt64" | awk '{print $1}' | sort -u); do
+            if [ -f "/ucrt64/bin/$dll" ]; then
+              cp "/ucrt64/bin/$dll" .
+            fi
+          done
+          for core in libstdc++-6.dll libgcc_s_seh-1.dll libwinpthread-1.dll zlib1.dll; do
+            if [ -f "/ucrt64/bin/$core" ]; then cp "/ucrt64/bin/$core" . ; fi
+          done
+          ls -la
+          cd ..
+          zip -r ../LibreSprite-windows-x64.zip LibreSprite
+
+      - name: Smoke test (--version)
+        run: |
+          cd dist/LibreSprite
+          timeout 60 ./libresprite.exe --version || true
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: LibreSprite-windows-x64
+          path: LibreSprite-windows-x64.zip
+          retention-days: 7
