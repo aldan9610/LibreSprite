@@ -1,0 +1,124 @@
+name: Ubuntu 22.04 (deb + tar.gz)
+
+on:
+  push:
+    branches: [ master ]
+    tags:
+      - '*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    if: ${{ !contains(github.event.head_commit.message, 'NO_SW_CHANGE') }}
+    runs-on: ubuntu-latest
+    container: ubuntu:22.04
+
+    steps:
+    - name: Install build dependencies
+      run: |
+        apt-get update
+        DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+          git g++ make ninja-build curl ca-certificates xz-utils dpkg-dev \
+          libfreetype6-dev libgif-dev libjpeg-dev libpng-dev \
+          libsdl2-dev libsdl2-image-dev libtinyxml2-dev \
+          zlib1g-dev libarchive-dev libpixman-1-dev \
+          libx11-dev libxcursor-dev libxxf86vm-dev
+
+    - name: Install CMake >= 4.1 (jammy ships 3.22)
+      run: |
+        curl -fsSL -o /tmp/cmake.tar.gz https://github.com/Kitware/CMake/releases/download/v4.4.3/cmake-4.4.3-linux-x86_64.tar.gz
+        tar -xzf /tmp/cmake.tar.gz -C /usr/local --strip-components=1
+        cmake --version | head -1
+
+    - uses: actions/checkout@v4
+      with:
+        submodules: 'true'
+
+    - name: Check for git tag
+      id: check_tag
+      run: |
+        TAG=$(git describe --exact-match --tags 2>/dev/null) || true
+        if [ -n "$TAG" ]; then
+          echo "has_tag=true" >> $GITHUB_OUTPUT
+          echo "tag=$TAG" >> $GITHUB_OUTPUT
+          echo "version=${TAG#v}" >> $GITHUB_OUTPUT
+        else
+          echo "has_tag=false" >> $GITHUB_OUTPUT
+        fi
+
+    - name: Get short commit hash
+      id: commit
+      run: |
+        echo "short_hash=$(git rev-parse --short HEAD)" >> $GITHUB_OUTPUT
+
+    - name: Stamp build version
+      run: |
+        sed -i "s/\"local build\"/\"${{ steps.commit.outputs.short_hash }}\"/g" src/config.h
+
+    - name: Build
+      run: |
+        mkdir build && cd build
+        cmake -G Ninja -DCMAKE_BUILD_TYPE=Release ..
+        ninja libresprite
+
+    - name: Package portable tar.gz
+      run: |
+        cd build/bin
+        tar -czf "$GITHUB_WORKSPACE/libresprite-linux-ubuntu22.04-x86_64.tar.gz" libresprite data
+
+    - name: Package .deb (Ubuntu 22.04)
+      run: |
+        set -e
+        VER="${{ steps.check_tag.outputs.version }}"
+        [ -n "$VER" ] || VER="0.0.0"
+        mkdir -p debroot/usr/bin debroot/usr/share/libresprite \
+                 debroot/usr/share/applications \
+                 debroot/usr/share/icons/hicolor/256x256/apps \
+                 debroot/usr/share/doc/libresprite \
+                 debroot/DEBIAN
+        install -m 755 build/bin/libresprite debroot/usr/bin/libresprite
+        cp -r build/bin/data debroot/usr/share/libresprite/data
+        cp desktop/libresprite.desktop debroot/usr/share/applications/
+        cp desktop/icons/hicolor/256x256/apps/libresprite.png debroot/usr/share/icons/hicolor/256x256/apps/
+        cp LICENSE.txt debroot/usr/share/doc/libresprite/copyright
+        DEPS=$( (dpkg-shlibdeps -O debroot/usr/bin/libresprite 2>/dev/null || true) | sed 's/^shlibs:Depends=//' | tr -d '\n' )
+        [ -n "$DEPS" ] || DEPS="libc6 (>= 2.35), libsdl2-2.0-0, libsdl2-image-2.0-0, libarchive13, libtinyxml2-9, libpixman-1-0, libfreetype6, libgif7, libpng16-16, zlib1g"
+        cat > debroot/DEBIAN/control <<EOF
+        Package: libresprite
+        Version: $VER
+        Section: graphics
+        Priority: optional
+        Architecture: amd64
+        Depends: $DEPS
+        Maintainer: aldan9610 <aldan9610@users.noreply.github.com>
+        Homepage: https://libresprite.github.io/
+        Description: Animated sprite editor and pixel art tool (LibreSprite)
+         LibreSprite is a free and open source fork of the last GPL version of
+         Aseprite, for creating and animating pixel art sprites. It supports
+         layered sprites, animation with onion skinning, palettes, and export
+         to PNG, GIF, FLI/FLC and more.
+         .
+         Built on Ubuntu 22.04 (jammy), glibc 2.35.
+        EOF
+        dpkg-deb --build --root-owner-group debroot "libresprite-${VER}-ubuntu22.04-amd64.deb"
+
+    - name: Archive artifacts
+      uses: actions/upload-artifact@v4
+      with:
+        name: libresprite-ubuntu22.04-artifacts
+        path: |
+          libresprite-*-ubuntu22.04-amd64.deb
+          libresprite-linux-ubuntu22.04-x86_64.tar.gz
+        if-no-files-found: error
+
+    - name: Attach assets to release
+      if: ${{ steps.check_tag.outputs.has_tag == 'true' }}
+      uses: softprops/action-gh-release@v2
+      with:
+        files: |
+          libresprite-*-ubuntu22.04-amd64.deb
+          libresprite-linux-ubuntu22.04-x86_64.tar.gz
+        fail_on_unmatched_files: true
