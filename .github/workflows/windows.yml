@@ -41,6 +41,7 @@ jobs:
             mingw-w64-ucrt-x86_64-libarchive
             mingw-w64-ucrt-x86_64-ntldd
             unzip
+            zip
 
       - name: Configure
         run: |
