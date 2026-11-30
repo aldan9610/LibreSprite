@@ -24,7 +24,7 @@
 
 // General information
 #define PACKAGE "LibreSprite"
-#define COMMIT  "local build"
+#define COMMIT  "v1.3.2"
 #ifndef RELEASE_TAG
     #define VERSION "1.3-dev (" COMMIT ")"
 #else
