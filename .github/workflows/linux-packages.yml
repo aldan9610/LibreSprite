@@ -1,0 +1,165 @@
+name: Linux packages (RPM + AppImage)
+
+on:
+  push:
+    branches: [ master ]
+    tags:
+      - '*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    if: ${{ !contains(github.event.head_commit.message, 'NO_SW_CHANGE') }}
+    runs-on: ubuntu-latest
+    container: ubuntu:22.04
+
+    steps:
+    - name: Install build dependencies
+      run: |
+        apt-get update
+        DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+          git g++ make ninja-build curl ca-certificates xz-utils dpkg-dev \
+          libfreetype6-dev libgif-dev libjpeg-dev libpng-dev \
+          libsdl2-dev libsdl2-image-dev libtinyxml2-dev \
+          zlib1g-dev libarchive-dev libpixman-1-dev \
+          libx11-dev libxcursor-dev libxxf86vm-dev \
+          file desktop-file-utils
+
+    - name: Install CMake >= 4.1 (jammy ships 3.22)
+      run: |
+        curl -fsSL -o /tmp/cmake.tar.gz https://github.com/Kitware/CMake/releases/download/v4.4.3/cmake-4.4.3-linux-x86_64.tar.gz
+        tar -xzf /tmp/cmake.tar.gz -C /usr/local --strip-components=1
+        cmake --version | head -1
+
+    - uses: actions/checkout@v4
+      with:
+        submodules: 'true'
+
+    - name: Check for git tag
+      id: check_tag
+      env:
+        GH_REF: ${{ github.ref }}
+        GH_REF_TYPE: ${{ github.ref_type }}
+      run: |
+        if [ "$GH_REF_TYPE" = "tag" ]; then
+          TAG="${GH_REF#refs/tags/}"
+          echo "has_tag=true" >> $GITHUB_OUTPUT
+          echo "tag=$TAG" >> $GITHUB_OUTPUT
+          echo "version=${TAG#v}" >> $GITHUB_OUTPUT
+        else
+          echo "has_tag=false" >> $GITHUB_OUTPUT
+        fi
+
+    - name: Get short commit hash
+      id: commit
+      run: |
+        echo "short_hash=$(git rev-parse --short HEAD)" >> $GITHUB_OUTPUT
+
+    - name: Stamp build version
+      run: |
+        sed -i "s/\"local build\"/\"${{ steps.commit.outputs.short_hash }}\"/g" src/config.h
+
+    - name: Build
+      run: |
+        mkdir build && cd build
+        cmake -G Ninja -DCMAKE_BUILD_TYPE=Release ..
+        ninja libresprite
+
+    - name: Prepare AppDir
+      run: |
+        VER="${{ steps.check_tag.outputs.version }}"
+        [ -n "$VER" ] || VER="0.0.0"
+        APPDIR="$GITHUB_WORKSPACE/appdir"
+        mkdir -p "$APPDIR"/usr/bin "$APPDIR"/usr/share/libresprite \
+                 "$APPDIR"/usr/share/applications \
+                 "$APPDIR"/usr/share/icons/hicolor/256x256/apps \
+                 "$APPDIR"/usr/share/metainfo
+        install -m 755 build/bin/libresprite "$APPDIR"/usr/bin/libresprite
+        cp -r build/bin/data "$APPDIR"/usr/share/libresprite/data
+        cp desktop/libresprite.desktop "$APPDIR"/usr/share/applications/libresprite.desktop
+        cp desktop/icons/hicolor/256x256/apps/libresprite.png \
+           "$APPDIR"/usr/share/icons/hicolor/256x256/apps/libresprite.png
+        cp LICENSE.txt "$APPDIR"/usr/share/metainfo/COPYING.txt
+        # Point the desktop entry at the binary inside the AppImage
+        sed -i 's|^Exec=.*|Exec=libresprite|' "$APPDIR"/usr/share/applications/libresprite.desktop
+        desktop-file-validate "$APPDIR"/usr/share/applications/libresprite.desktop || true
+        echo "APPDIR=$APPDIR" >> "$GITHUB_ENV"
+
+    - name: Build AppImage
+      run: |
+        ARCH=x86_64
+        curl -fsSL -o /tmp/linuxdeploy.AppImage \
+          "https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-$ARCH.AppImage"
+        chmod +x /tmp/linuxdeploy.AppImage
+        # The container has no FUSE: extract and run instead.
+        cd /tmp && ./linuxdeploy.AppImage --appimage-extract >/dev/null
+        cd "$GITHUB_WORKSPACE"
+        OUTPUT="LibreSprite-${{ steps.check_tag.outputs.tag }}-linux-x86_64.AppImage" \
+          /tmp/squashfs-root/AppRun \
+          --appdir "$APPDIR" \
+          --output appimage
+        ls -la "$GITHUB_WORKSPACE"/*.AppImage
+
+    - name: Build .deb and convert to .rpm
+      run: |
+        set -e
+        VER="${{ steps.check_tag.outputs.version }}"
+        [ -n "$VER" ] || VER="0.0.0"
+        DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+          alien fakeroot
+        DEBROOT="$GITHUB_WORKSPACE/debroot"
+        mkdir -p "$DEBROOT"/usr/bin "$DEBROOT"/usr/share/libresprite \
+                 "$DEBROOT"/usr/share/applications \
+                 "$DEBROOT"/usr/share/icons/hicolor/256x256/apps \
+                 "$DEBROOT"/usr/share/doc/libresprite "$DEBROOT"/DEBIAN
+        install -m 755 build/bin/libresprite "$DEBROOT"/usr/bin/libresprite
+        cp -r build/bin/data "$DEBROOT"/usr/share/libresprite/data
+        cp desktop/libresprite.desktop "$DEBROOT"/usr/share/applications/
+        cp desktop/icons/hicolor/256x256/apps/libresprite.png "$DEBROOT"/usr/share/icons/hicolor/256x256/apps/
+        cp LICENSE.txt "$DEBROOT"/usr/share/doc/libresprite/copyright
+        cat > "$DEBROOT"/DEBIAN/control <<EOF
+        Package: libresprite
+        Version: $VER
+        Section: graphics
+        Priority: optional
+        Architecture: amd64
+        Depends: libc6 (>= 2.35), libsdl2-2.0-0, libsdl2-image-2.0-0, libarchive13, libtinyxml2-9, libpixman-1-0, libfreetype6, libgif7, libpng16-16, zlib1g
+        Maintainer: aldan9610 <aldan9610@users.noreply.github.com>
+        Homepage: https://github.com/aldan9610/LibreSprite
+        Description: Animated sprite editor and pixel art tool (LibreSprite fork)
+         LibreSprite is a free and open source fork of the last GPL version of
+         Aseprite, for creating and animating pixel art sprites. This fork adds
+         palette ramps, the Midnight skin and extra packaging (RPM, AppImage).
+         .
+         Built on Ubuntu 22.04 (jammy), glibc 2.35.
+        EOF
+        dpkg-deb --build --root-owner-group "$DEBROOT" \
+          "$GITHUB_WORKSPACE/libresprite-${VER}-ubuntu22.04-amd64.deb"
+        cd "$GITHUB_WORKSPACE"
+        fakeroot alien --to-rpm --keep-version \
+          "libresprite-${VER}-ubuntu22.04-amd64.deb" || \
+          fakeroot alien --to-rpm "libresprite-${VER}-ubuntu22.04-amd64.deb"
+        ls -la "$GITHUB_WORKSPACE"/*.rpm
+
+    - name: Archive artifacts
+      uses: actions/upload-artifact@v4
+      with:
+        name: libresprite-linux-packages
+        path: |
+          *.AppImage
+          *.rpm
+          libresprite-*-ubuntu22.04-amd64.deb
+        if-no-files-found: error
+
+    - name: Attach assets to release
+      if: ${{ steps.check_tag.outputs.has_tag == 'true' }}
+      uses: softprops/action-gh-release@v2
+      with:
+        files: |
+          *.AppImage
+          *.rpm
+          libresprite-*-ubuntu22.04-amd64.deb
+        fail_on_unmatched_files: true

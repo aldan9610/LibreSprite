@@ -929,6 +929,8 @@
         <param name="type" value="ryb-wheel" />
       </item>
       <separator />
+      <item command="PaletteRamp" text="Create &amp;Ramp" />
+      <separator />
       <item command="LoadPalette" text="L&amp;oad Palette" />
       <item command="SavePalette" text="S&amp;ave Palette" />
       <item command="LoadPalette" text="Load Default Palette">
@@ -943,19 +945,19 @@
 
     <menu id="ink_popup">
       <item command="SetInkType" text="Simple Ink">
-	<param name="type" value="simple" />
+        <param name="type" value="simple" />
       </item>
       <item command="SetInkType" text="Alpha Compositing">
-	<param name="type" value="alpha-compositing" />
+        <param name="type" value="alpha-compositing" />
       </item>
       <item command="SetInkType" text="Copy Alpha+Color">
-	<param name="type" value="copy-color" />
+        <param name="type" value="copy-color" />
       </item>
       <item command="SetInkType" text="Lock Alpha">
-	<param name="type" value="lock-alpha" />
+        <param name="type" value="lock-alpha" />
       </item>
       <item command="SetInkType" text="Shading">
-	<param name="type" value="shading" />
+        <param name="type" value="shading" />
       </item>
       <separator />
       <item command="SetSameInk" text="Same in all Tools" />

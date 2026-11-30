@@ -17,6 +17,7 @@
 #include "ui/manager.h"
 
 #include <memory>
+#include <utility>
 
 class PaletteExtension : public Extension {
 public:
@@ -59,6 +60,28 @@ public:
                           (uint8_t)static_cast<int>(c), (uint8_t)static_cast<int>(d));
       }
       pal.setEntry(i, color);
+      schedulePaletteUpdate(&pal);
+      return {};
+    };
+
+    // `ramp(i1, i2)`: fills the range [i1, i2] with a linear interpolation
+    // between the current colors of entries i1 and i2 (inclusive).
+    clazz.addMethod("ramp") = [](doc::Palette& pal, int i1, int i2) -> JSON::Value {
+      if (i1 > i2)
+        std::swap(i1, i2);
+      if (i1 < 0 || i2 >= pal.size() || i2 <= i1)
+        return {};
+      const doc::color_t first = pal.getEntry(i1);
+      const doc::color_t last = pal.getEntry(i2);
+      const int steps = i2 - i1;
+      for (int i = i1; i <= i2; ++i) {
+        const double t = double(i - i1) / double(steps);
+        const int r = int(doc::rgba_getr(first) + t * (double(doc::rgba_getr(last)) - double(doc::rgba_getr(first))));
+        const int g = int(doc::rgba_getg(first) + t * (double(doc::rgba_getg(last)) - double(doc::rgba_getg(first))));
+        const int b = int(doc::rgba_getb(first) + t * (double(doc::rgba_getb(last)) - double(doc::rgba_getb(first))));
+        const int a = int(doc::rgba_geta(first) + t * (double(doc::rgba_geta(last)) - double(doc::rgba_geta(first))));
+        pal.setEntry(i, doc::rgba((uint8_t)r, (uint8_t)g, (uint8_t)b, (uint8_t)a));
+      }
       schedulePaletteUpdate(&pal);
       return {};
     };
