@@ -1,0 +1,73 @@
+name: Package fork (Linux .deb for Ubuntu 22.04)
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+jobs:
+  deb-jammy:
+    name: Build .deb (jammy, amd64)
+    runs-on: ubuntu-latest
+    container:
+      image: ubuntu:22.04
+    steps:
+      - name: Install build dependencies
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y \
+            git cmake ninja-build g++ ca-certificates \
+            libfreetype6-dev libgif-dev libgtest-dev libjpeg-dev \
+            libpixman-1-dev libpng-dev libsdl2-dev libsdl2-image-dev \
+            libtinyxml2-dev libnode-dev zlib1g-dev libarchive-dev
+
+      - name: Checkout (with submodules)
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Configure
+        run: cmake -G Ninja -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr
+
+      - name: Build
+        run: cmake --build build --parallel
+
+      - name: Stage install
+        run: DESTDIR="$PWD/stage" cmake --install build
+
+      - name: Build .deb
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          [ "$VERSION" = "$GITHUB_REF_NAME" ] && VERSION="1.3.0-fork.1"
+          PKG=pkg
+          mkdir -p "$PKG/DEBIAN"
+          cat > "$PKG/DEBIAN/control" <<EOF
+          Package: libresprite-fork
+          Version: $VERSION
+          Architecture: amd64
+          Maintainer: aldan9610 <aldan9610@users.noreply.github.com>
+          Depends: libsdl2-2.0-0, libsdl2-image-2.0-0, libfreetype6, libgif7, libjpeg8, libpixman-1-0, libpng16-16, libtinyxml2-6a, zlib1g, libarchive13
+          Section: graphics
+          Priority: optional
+          Description: LibreSprite fork - animated sprite editor and pixel art tool
+           Community fork build of LibreSprite, the free and open source animated
+           sprite editor and pixel art tool, packaged for Ubuntu 22.04 (jammy).
+          EOF
+          mkdir -p "$PKG"
+          cp -a stage/. "$PKG/"
+          dpkg-deb --build --root-owner-group "$PKG" "libresprite-fork-$VERSION-jammy-amd64.deb"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: deb-jammy-amd64
+          path: "*.deb"
+
+      - name: Attach to release (tag builds only)
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: "*.deb"
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
